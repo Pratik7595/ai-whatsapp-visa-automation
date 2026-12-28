@@ -17,23 +17,50 @@ A WhatsApp bot for travel agencies that takes a visa applicant from first "Hi" t
 ## How it works
 
 ```
-WhatsApp message
-  -> WhatsApp Trigger (Meta Cloud API)
-  -> Code node: extract phone, name, text, media URL
-  -> Look up applicant in Users sheet
-       new      -> add row (AWAITING_DOCUMENTS) + welcome message
-       existing -> Switch on state
-           AWAITING_DOCUMENTS  -> document attached?
-                                    yes -> download media -> LlamaParse upload
-                                           -> wait / poll status until COMPLETED
-                                           -> get parsed text
-                                           -> LLM extracts passport number
-                                           -> Cases sheet (payment: pending)
-                                           -> state = PAYMENT_PENDING
-                                    no  -> ask for the document again
-           DOCUMENT_PROCESSING -> "your documents are being processed"
-           PAYMENT_PENDING     -> payment reminder
-           VISA_STATUS_AVAILABLE -> visa status link
+### Architecture
+
+```mermaid
+flowchart TD
+    A(["📱 Applicant on WhatsApp"]) -->|Inbound message| B["Meta WhatsApp Cloud API"]
+    B -->|Webhook over HTTPS| C["WhatsApp Trigger node"]
+    C --> D["Code node: Normalise payload (phone, name, text, media ID)"]
+    D --> E[("Google Sheets: Users tab")]
+    E --> F{"Existing applicant?"}
+    F -->|No| G["Append row: AWAITING_DOCUMENTS"]
+    G --> S1["Send message node: Welcome and request passport"]
+    F -->|Yes| H{"Switch on state"}
+
+    H -->|AWAITING_DOCUMENTS| I{"Document attached?"}
+    I -->|No| S2["Send message node: Request document again"]
+    I -->|Yes| J["Update row: DOCUMENT_PROCESSING"]
+    I -->|Yes| S3["Send message node: Documents received"]
+    I -->|Yes| K
+
+    subgraph IDP ["Intelligent document processing"]
+        K["Meta Graph API: Resolve media ID to download URL"] --> L["Download passport image (bearer token)"]
+        L --> M["LlamaParse: Upload, returns job ID"]
+        M --> N["Wait node"]
+        N --> O{"LlamaParse: Job status COMPLETED?"}
+        O -->|No| N
+        O -->|Yes| P["LlamaParse: Retrieve parsed text"]
+        P --> Q["Basic LLM Chain + Groq gpt-oss-120b: Extract passport number as JSON"]
+    end
+
+    Q --> R[("Google Sheets: Cases tab, payment pending")]
+    Q --> T["Update row: PAYMENT_PENDING"]
+
+    H -->|DOCUMENT_PROCESSING| S4["Send message node: Processing update"]
+    H -->|PAYMENT_PENDING| S5["Send message node: Payment reminder"]
+    H -->|VISA_STATUS_AVAILABLE| S6["Send message node: Visa status link"]
+
+    U["Google Sheets Trigger: payment_status changed"] --> V["Update row: VISA_STATUS_AVAILABLE"]
+    U --> S7["Send message node: Payment confirmed and visa link"]
+
+    S1 & S2 & S3 & S4 & S5 & S6 & S7 -->|Outbound via Cloud API| B2["Meta WhatsApp Cloud API"]
+    B2 -->|Delivered reply| A
+```
+
+### Step-by-step flow
 
 Google Sheets Trigger (payment_status changed in Cases)
   -> payment confirmation + visa link on WhatsApp
