@@ -16,7 +16,7 @@ A WhatsApp bot for travel agencies that takes a visa applicant from first "Hi" t
 
 ## How it works
 
-```
+
 ### Architecture
 
 ```mermaid
